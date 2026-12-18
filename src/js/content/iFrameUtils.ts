@@ -9,12 +9,10 @@ export function isTopWindow(): boolean {
   return window == window.top;
 }
 
-export function isBlankChildFrame(targetWindow: Window = window): boolean {
-  const href = targetWindow.location.href;
-  return (
-    targetWindow !== targetWindow.top &&
-    (href === 'about:blank' || href.startsWith('about:blank#'))
-  );
+// about:blank, about:srcdoc, blob: and data: documents: a page creates them
+// rather than loading them, so they have no response of their own.
+export function isLocalDocument(location: Location = window.location): boolean {
+  return ['about:', 'blob:', 'data:'].includes(location.protocol);
 }
 
 export function isSameDomainAsTopWindow(): boolean {

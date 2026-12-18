@@ -5,7 +5,7 @@
  * LICENSE file in the root directory of this source tree.
  */
 
-import {Origin, State} from '../../config';
+import {Origin, State, STATES} from '../../config';
 import TabStateMachine from './TabStateMachine';
 import {ValidSender} from '../validateSender';
 
@@ -46,4 +46,15 @@ export function updateContentScriptState(
     sender.frameId,
     newState,
   );
+}
+
+// Returns a function that marks the tab invalid if it still shows the page the
+// sender belongs to. A new top-level page starts a new tab state.
+export function getPageInvalidator(sender: ValidSender): () => void {
+  const tabState = tabStateTracker.get(sender.tab.id);
+  return () => {
+    if (tabState != null && tabStateTracker.get(sender.tab.id) === tabState) {
+      tabState.updateStateIfValid(STATES.INVALID);
+    }
+  };
 }

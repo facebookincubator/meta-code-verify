@@ -10,9 +10,14 @@ import './globals';
 import {DYNAMIC_STRING_MARKER, Origin, ORIGIN_HOST, STATES} from './config';
 
 import {
+  getPageInvalidator,
   recordContentScriptStart,
   updateContentScriptState,
 } from './background/tab_state_tracker/tabStateTracker';
+import {
+  recordValidatedManifest,
+  addManifestWaiter,
+} from './background/manifestWaiters';
 import setupCSPListener from './background/setupCSPListener';
 import setUpWebRequestsListener from './background/setUpWebRequestsListener';
 import {validateMetaCompanyManifest} from './background/validateMetaCompanyManifest';
@@ -118,6 +123,11 @@ function handleMessages(
               manifest.leaves.push(leaf);
             }
           });
+          recordValidatedManifest({
+            origin: message.origin,
+            version: message.version,
+            otherType: message.otherType,
+          });
           message.sendResponse({valid: true});
         } else {
           message.sendResponse(validationResult);
@@ -211,6 +221,20 @@ function handleMessages(
       });
 
       return;
+    }
+
+    case MESSAGE_TYPE.WAIT_FOR_MANIFEST: {
+      addManifestWaiter({
+        origin: message.origin,
+        version: message.version,
+        otherType: message.otherType,
+        respond: loaded => message.sendResponse({loaded}),
+        // The frame reports this too, but it may have navigated or been
+        // removed by then.
+        onTimeout: getPageInvalidator(validSender),
+      });
+      // Indicates that the message will send an async response.
+      return true;
     }
 
     case MESSAGE_TYPE.UPDATED_CACHED_SCRIPT_URLS: {

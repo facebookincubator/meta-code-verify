@@ -53,18 +53,34 @@ export function tryToGetManifestVersionAndTypeFromNode(
   return [version, otherType];
 }
 
+// The manifests ("main", "longtail" or both) an element of this type needs.
+export function getManifestTypes(otherType: string): Array<string> {
+  return otherType === BOTH ? ['main', 'longtail'] : [otherType];
+}
+
+export function getManifestKey(version: string, otherType: string): string {
+  return `${version}_${otherType}`;
+}
+
+// Reports an element if a manifest it needs isn't loaded in time.
+// `loadedManifests` holds the keys of the loaded manifests.
 export function ensureManifestWasOrWillBeLoaded(
-  loadedVersions: Set<string>,
+  loadedManifests: Set<string>,
   version: string,
+  otherType: string,
 ): void {
-  if (loadedVersions.has(version)) {
+  const isLoaded = () =>
+    getManifestTypes(otherType).every(type =>
+      loadedManifests.has(getManifestKey(version, type)),
+    );
+  if (isLoaded()) {
     return;
   }
   setTimeout(() => {
-    if (!loadedVersions.has(version)) {
+    if (!isLoaded()) {
       updateCurrentState(
         STATES.INVALID,
-        `Detected script from manifest version ${version} that has not been loaded`,
+        `Detected script from manifest ${getManifestKey(version, otherType)} that has not been loaded`,
       );
     }
   }, MANIFEST_TIMEOUT);

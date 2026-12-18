@@ -8,7 +8,4 @@
 import {ORIGIN_TYPE} from './config';
 import {startFor} from './content.js';
 
-startFor(ORIGIN_TYPE.INSTAGRAM, {
-  checkLoggedInFromCookie: true,
-  excludedPathnames: [],
-});
+startFor(ORIGIN_TYPE.INSTAGRAM);
