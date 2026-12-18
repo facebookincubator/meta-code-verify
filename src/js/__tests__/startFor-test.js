@@ -12,7 +12,7 @@ import {STATES} from '../config';
 import {MESSAGE_TYPE} from '../shared/sendMessageToBackground';
 
 const iFrameUtils = {
-  isBlankChildFrame: jest.fn(),
+  isLocalDocument: jest.fn(),
   isSameDomainAsTopWindow: jest.fn(),
   isTopWindow: jest.fn(),
 };
@@ -23,6 +23,17 @@ jest.mock('../content/checkDocumentCSPHeaders', () => csp);
 
 // jsdom doesn't implement adoptedStyleSheets, which the CSS inspector reads.
 document.adoptedStyleSheets = [];
+
+// Each test starts a new content script. Keep track of the eval report
+// listeners they add to the shared document, to remove them after each test.
+const evalReportListeners = [];
+const addEventListener = document.addEventListener.bind(document);
+document.addEventListener = (type, listener, options) => {
+  if (type === 'securitypolicyviolation') {
+    evalReportListeners.push(listener);
+  }
+  addEventListener(type, listener, options);
+};
 
 // Each test starts a new content script. Keep track of their observers, so
 // earlier ones stop reacting to the document of later tests.
@@ -45,14 +56,116 @@ describe('startFor', () => {
     jest.resetModules();
     jest.useFakeTimers();
     window.chrome.runtime.sendMessage = jest.fn();
-    iFrameUtils.isBlankChildFrame.mockReturnValue(false);
+    iFrameUtils.isLocalDocument.mockReturnValue(false);
     csp.checkDocumentCSPHeaders.mockClear();
   });
 
   afterEach(() => {
     jest.useRealTimers();
     observers.splice(0).forEach(observer => observer.disconnect());
+    evalReportListeners
+      .splice(0)
+      .forEach(listener =>
+        document.removeEventListener('securitypolicyviolation', listener),
+      );
     document.body.innerHTML = '';
+  });
+
+  it("doesn't require CSP headers in a frame with a local document", async () => {
+    let respondToStart;
+    window.chrome.runtime.sendMessage = jest.fn((message, respond) => {
+      if (message.type === MESSAGE_TYPE.CONTENT_SCRIPT_START) {
+        respondToStart = respond;
+      }
+    });
+    iFrameUtils.isLocalDocument.mockReturnValue(true);
+    iFrameUtils.isTopWindow.mockReturnValue(false);
+    iFrameUtils.isSameDomainAsTopWindow.mockReturnValue(true);
+    const {startFor} = await import('../content');
+
+    await startFor('FACEBOOK', {
+      checkLoggedInFromCookie: false,
+      excludedPathnames: [],
+    });
+    // Before the background answers, a page script writes to the frame with
+    // document.open(), which gives it the creator's https: URL.
+    iFrameUtils.isLocalDocument.mockReturnValue(false);
+    respondToStart({success: true});
+    await jest.advanceTimersByTimeAsync(0);
+
+    expect(reportedStates()).not.toContain(STATES.INVALID);
+  });
+
+  it('reports a top-level local document without waiting for the background', async () => {
+    // The background never answers: the headers it has for the tab may come
+    // from a page the tab showed before anyway.
+    document.body.innerHTML =
+      '<script data-btmanifest="123_main">verified()</script>';
+    iFrameUtils.isLocalDocument.mockReturnValue(true);
+    iFrameUtils.isTopWindow.mockReturnValue(true);
+    iFrameUtils.isSameDomainAsTopWindow.mockReturnValue(true);
+    const {startFor} = await import('../content');
+
+    await startFor('FACEBOOK', {
+      checkLoggedInFromCookie: false,
+      excludedPathnames: [],
+    });
+
+    // Nothing else is checked in it.
+    expect(reportedStates()).toEqual([STATES.INVALID]);
+  });
+
+  it('watches for evals in a frame with a local document', async () => {
+    window.chrome.runtime.sendMessage = jest.fn((message, respond) => {
+      if (message.type === MESSAGE_TYPE.UPDATED_CACHED_SCRIPT_URLS) {
+        respond({success: true});
+      }
+    });
+    window.fetch = jest.fn(() =>
+      Promise.resolve({text: async () => 'one();\ntwo();\neval(code);'}),
+    );
+    iFrameUtils.isLocalDocument.mockReturnValue(true);
+    iFrameUtils.isTopWindow.mockReturnValue(false);
+    iFrameUtils.isSameDomainAsTopWindow.mockReturnValue(true);
+    const {startFor} = await import('../content');
+    await startFor('FACEBOOK', {
+      checkLoggedInFromCookie: false,
+      excludedPathnames: [],
+    });
+
+    // The CSP the frame inherits only reports evals.
+    const report = new Event('securitypolicyviolation');
+    Object.assign(report, {
+      blockedURI: 'eval',
+      disposition: 'report',
+      sourceFile: 'https://www.facebook.com/',
+      lineNumber: 3,
+    });
+    document.dispatchEvent(report);
+    await jest.advanceTimersByTimeAsync(0);
+
+    expect(reportedStates()).toContain(STATES.INVALID);
+  });
+
+  it("doesn't wait for a manifest of its own in a frame with a local document", async () => {
+    window.chrome.runtime.sendMessage = jest.fn((message, respond) => {
+      if (message.type === MESSAGE_TYPE.CONTENT_SCRIPT_START) {
+        respond({success: true});
+      }
+    });
+    // Created by a frame from another origin than the top window's.
+    iFrameUtils.isLocalDocument.mockReturnValue(true);
+    iFrameUtils.isTopWindow.mockReturnValue(false);
+    iFrameUtils.isSameDomainAsTopWindow.mockReturnValue(false);
+    const {startFor} = await import('../content');
+
+    await startFor('FACEBOOK', {
+      checkLoggedInFromCookie: false,
+      excludedPathnames: [],
+    });
+    await jest.advanceTimersByTimeAsync(60000);
+
+    expect(reportedStates()).not.toContain(STATES.TIMEOUT);
   });
 
   describe('in a frame without its own manifest', () => {
@@ -63,7 +176,10 @@ describe('startFor', () => {
     // waiting for an answer.
     async function startChildFrame(
       manifests,
-      {html = '<script data-btmanifest="123_main">verified()</script>'} = {},
+      {
+        html = '<script data-btmanifest="123_main">verified()</script>',
+        isLocalDocument = false,
+      } = {},
     ) {
       const waitingRequests = [];
       document.body.innerHTML = html;
@@ -81,6 +197,7 @@ describe('startFor', () => {
           respond({valid: true});
         }
       });
+      iFrameUtils.isLocalDocument.mockReturnValue(isLocalDocument);
       iFrameUtils.isTopWindow.mockReturnValue(false);
       iFrameUtils.isSameDomainAsTopWindow.mockReturnValue(true);
       const {startFor} = await import('../content');
@@ -148,6 +265,21 @@ describe('startFor', () => {
 
     it('reports its elements if their manifest is never loaded', async () => {
       await startChildFrame({'123_main': false});
+
+      expect(reportedStates()).toContain(STATES.INVALID);
+    });
+
+    it('reports a same-origin script seen only as a network request in a frame with a local document', async () => {
+      const {onMessage} = await startChildFrame(
+        {'123_main': true},
+        {isLocalDocument: true},
+      );
+      await jest.advanceTimersByTimeAsync(5000);
+
+      onMessage({
+        type: 'checkIfScriptWasProcessed',
+        response: {url: `${window.origin}/worker.js`, responseHeaders: []},
+      });
 
       expect(reportedStates()).toContain(STATES.INVALID);
     });

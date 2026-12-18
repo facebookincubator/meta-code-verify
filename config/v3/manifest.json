@@ -26,6 +26,8 @@
         {
             "matches": ["*://*.messenger.com/*"],
             "all_frames": true,
+            "match_about_blank": true,
+            "match_origin_as_fallback": true,
             "js": ["contentMSGR.js"],
             "run_at": "document_start"
         },
@@ -33,6 +35,7 @@
             "matches": ["*://*.facebook.com/*"],
             "all_frames": true,
             "match_about_blank": true,
+            "match_origin_as_fallback": true,
             "js": ["contentFB.js"],
             "run_at": "document_start"
         },
@@ -40,6 +43,7 @@
             "matches": ["*://*.instagram.com/*"],
             "all_frames": true,
             "match_about_blank": true,
+            "match_origin_as_fallback": true,
             "js": ["contentIG.js"],
             "run_at": "document_start"
         },
@@ -47,6 +51,7 @@
             "matches": ["*://*.whatsapp.com/*"],
             "all_frames": true,
             "match_about_blank": true,
+            "match_origin_as_fallback": true,
             "js": ["contentWA.js"],
             "run_at": "document_start"
         }

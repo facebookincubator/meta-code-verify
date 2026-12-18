@@ -47,7 +47,9 @@ async function checkIsStylesheetValid(
 ): Promise<boolean> {
   const potentialOwnerNode = styleSheet.ownerNode;
 
-  if (potentialOwnerNode instanceof HTMLStyleElement) {
+  // crypto.subtle is missing in documents with an opaque origin, such as
+  // data: frames.
+  if (potentialOwnerNode instanceof HTMLStyleElement && crypto.subtle != null) {
     const hashedContent = await hashString(
       potentialOwnerNode.textContent ?? '',
     );

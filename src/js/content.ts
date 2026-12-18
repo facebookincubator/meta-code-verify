@@ -10,6 +10,7 @@ import './globals';
 import {STATES, Origin, ORIGIN_TYPE, MANIFEST_TIMEOUT} from './config';
 
 import {checkDocumentCSPHeaders} from './content/checkDocumentCSPHeaders';
+import {scanForCSPEvalReportViolations} from './content/checkCSPForEvals';
 import {
   getCurrentOrigin,
   setCurrentOrigin,
@@ -33,7 +34,7 @@ import {asyncThrottle} from './shared/asyncThrottle';
 import {downloadSrc, processSrc} from './content/sourceUtils';
 import {hasVaryServiceWorkerHeader} from './content/hasVaryServiceWorkerHeader';
 import {
-  isBlankChildFrame,
+  isLocalDocument,
   isSameDomainAsTopWindow,
   isTopWindow,
 } from './content/iFrameUtils';
@@ -260,7 +261,9 @@ async function handleManifestNode(
 }
 
 function hasOwnManifest(): boolean {
-  return isTopWindow() || (!isSameDomainAsTopWindow() && !isBlankChildFrame());
+  return (
+    isTopWindow() || (!isSameDomainAsTopWindow() && !startedAsLocalDocument)
+  );
 }
 
 export async function processFoundElementsForVersion(
@@ -496,6 +499,7 @@ export function scanForScriptsAndStyles(): void {
 }
 
 let isUserLoggedIn = false;
+let startedAsLocalDocument = false;
 let allowedWorkerCSPs: Array<Set<string>> = [];
 
 export async function startFor(
@@ -504,6 +508,12 @@ export async function startFor(
 ): Promise<void> {
   originConfig = config;
   setCurrentOrigin(origin);
+  // Documents a page creates (about:blank, about:srcdoc, blob: and data:) have
+  // no response headers. They inherit the CSP of the page that created them,
+  // which that page's frame checks. Decide this before any page script runs:
+  // writing to an about:blank document with document.open() gives it its
+  // creator's URL.
+  startedAsLocalDocument = isLocalDocument();
   (async () => {
     const resp = await sendMessageToBackground({
       type: BACKGROUND_MESSAGE_TYPE.CONTENT_SCRIPT_START,
@@ -511,6 +521,10 @@ export async function startFor(
     });
     if (!resp.success) {
       invalidateAndThrow('Invalid CONTENT_SCRIPT_START response');
+    }
+
+    if (startedAsLocalDocument) {
+      return;
     }
 
     if (!resp.cspHeaders) {
@@ -524,6 +538,23 @@ export async function startFor(
       getCurrentOrigin(),
     );
   })();
+
+  if (startedAsLocalDocument) {
+    if (isTopWindow()) {
+      // A popup is in its own tab, where no frame checks the CSP it inherits.
+      // When a page navigates its own tab to one of these documents, the
+      // headers the background has for the tab come from the page the tab
+      // showed before, which may not be the one that created the document.
+      updateCurrentState(
+        STATES.INVALID,
+        'Top-level document without CSP headers of its own',
+      );
+      return;
+    }
+    // Eval reports still fire on this document, and its CSP isn't known here,
+    // so watch for them from the start.
+    scanForCSPEvalReportViolations();
+  }
 
   if (isPathnameExcluded(originConfig.excludedPathnames)) {
     updateCurrentState(STATES.IGNORE);
@@ -573,8 +604,18 @@ chrome.runtime.onMessage.addListener((message: ContentMessage) => {
     }
     case CONTENT_MESSAGE_TYPE.CHECK_IF_SCRIPT_WAS_PROCESSED: {
       if (isUserLoggedIn && !ALL_FOUND_TAGS_URLS.has(message.response.url)) {
-        const hostname = window.location.hostname;
         const resourceURL = new URL(message.response.url);
+        if (startedAsLocalDocument && resourceURL.origin === window.origin) {
+          // This may be a worker, and checking a worker's CSP needs the
+          // document's own CSP headers, which these documents don't have.
+          // Workers are same-origin, so other scripts are checked below.
+          updateCurrentState(
+            STATES.INVALID,
+            `Script loaded from a frame without CSP headers of its own ${message.response.url}`,
+          );
+          return;
+        }
+        const hostname = window.location.hostname;
         if (resourceURL.hostname === hostname) {
           // This can potentially be a worker, check if CSPs allow it as a
           // worker

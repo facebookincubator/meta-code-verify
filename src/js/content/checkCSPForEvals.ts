@@ -16,7 +16,7 @@ import {updateCurrentState} from './updateCurrentState';
 
 let isScanningForCSPEvalReportViolations = false;
 
-function scanForCSPEvalReportViolations(): void {
+export function scanForCSPEvalReportViolations(): void {
   if (isScanningForCSPEvalReportViolations) {
     return;
   }
@@ -33,28 +33,30 @@ function scanForCSPEvalReportViolations(): void {
       return;
     }
 
-    alertBackgroundOfImminentFetch(evt.sourceFile).then(() => {
-      fetch(evt.sourceFile)
-        .then(response => response.text())
-        .then(code => {
-          const violatingLine = code.split(/\r?\n/)[evt.lineNumber - 1];
-          if (
-            violatingLine.includes('WebAssembly') &&
-            !violatingLine.includes('eval(') &&
-            !violatingLine.includes('Function(') &&
-            !violatingLine.includes("setTimeout('") &&
-            !violatingLine.includes("setInterval('") &&
-            !violatingLine.includes('setTimeout("') &&
-            !violatingLine.includes('setInterval("')
-          ) {
-            return;
-          }
-          updateCurrentState(
-            STATES.INVALID,
-            `Caught eval in ${evt.sourceFile}`,
-          );
-        });
-    });
+    const reportEval = () =>
+      updateCurrentState(STATES.INVALID, `Caught eval in ${evt.sourceFile}`);
+    alertBackgroundOfImminentFetch(evt.sourceFile)
+      .then(() => fetch(evt.sourceFile))
+      .then(response => response.text())
+      .then(code => {
+        const violatingLine = code.split(/\r?\n/)[evt.lineNumber - 1];
+        if (
+          violatingLine != null &&
+          violatingLine.includes('WebAssembly') &&
+          !violatingLine.includes('eval(') &&
+          !violatingLine.includes('Function(') &&
+          !violatingLine.includes("setTimeout('") &&
+          !violatingLine.includes("setInterval('") &&
+          !violatingLine.includes('setTimeout("') &&
+          !violatingLine.includes('setInterval("')
+        ) {
+          return;
+        }
+        reportEval();
+      })
+      // An eval whose source can't be read, e.g. one in an about:srcdoc
+      // document, can't be shown to be WebAssembly.
+      .catch(reportEval);
   });
 }
 
