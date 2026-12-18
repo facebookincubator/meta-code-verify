@@ -41,6 +41,7 @@ import {getTagIdentifier} from './content/getTagIdentifier';
 import {
   BOTH,
   ensureManifestWasOrWillBeLoaded,
+  getManifestKey,
   getManifestVersionAndTypeFromNode,
   tryToGetManifestVersionAndTypeFromNode,
 } from './content/manifestUtils';
@@ -61,6 +62,8 @@ export const FOUND_ELEMENTS = new Map<string, Array<TagDetails>>([
 ]);
 const ALL_FOUND_TAGS_URLS = new Set<string>();
 export const FOUND_MANIFEST_VERSIONS = new Set<string>();
+// The keys (version and type) of the manifests the background validated.
+const LOADED_MANIFESTS = new Set<string>();
 
 export type TagDetails =
   | {
@@ -197,6 +200,7 @@ async function handleManifestNode(
       manifestTimeoutID = null;
     }
     FOUND_MANIFEST_VERSIONS.add(version);
+    LOADED_MANIFESTS.add(getManifestKey(version, otherType));
     processFoundElements();
   } else {
     if (response.reason === 'UNKNOWN_ENDPOINT_ISSUE') {
@@ -277,6 +281,7 @@ export const processFoundElements = asyncThrottle(async (): Promise<void> => {
 }, 3000);
 
 function addFoundElement(version: string, element: TagDetails): void {
+  ensureManifestWasOrWillBeLoaded(LOADED_MANIFESTS, version, element.otherType);
   pushToOrCreateArrayInMap(FOUND_ELEMENTS, version, element);
   processFoundElements();
 }
@@ -284,7 +289,6 @@ function addFoundElement(version: string, element: TagDetails): void {
 function handleScriptNode(scriptNode: HTMLScriptElement): void {
   const [version, otherType] = getManifestVersionAndTypeFromNode(scriptNode);
   ALL_FOUND_TAGS_URLS.add(scriptNode.src);
-  ensureManifestWasOrWillBeLoaded(FOUND_MANIFEST_VERSIONS, version);
   addFoundElement(version, {
     src: scriptNode.src,
     otherType,
@@ -300,7 +304,6 @@ function handleStyleNode(style: HTMLStyleElement): void {
     return;
   }
   const [version, otherType] = versionAndOtherType;
-  ensureManifestWasOrWillBeLoaded(FOUND_MANIFEST_VERSIONS, version);
   addFoundElement(version, {
     tag: style,
     otherType: otherType,
@@ -311,7 +314,6 @@ function handleStyleNode(style: HTMLStyleElement): void {
 
 function handleInlineScriptNode(script: HTMLScriptElement): void {
   const [version, otherType] = getManifestVersionAndTypeFromNode(script);
-  ensureManifestWasOrWillBeLoaded(FOUND_MANIFEST_VERSIONS, version);
   addFoundElement(version, {
     tag: script,
     otherType,
@@ -323,7 +325,6 @@ function handleInlineScriptNode(script: HTMLScriptElement): void {
 function handleLinkNode(link: HTMLLinkElement): void {
   const [version, otherType] = getManifestVersionAndTypeFromNode(link);
   ALL_FOUND_TAGS_URLS.add(link.href);
-  ensureManifestWasOrWillBeLoaded(FOUND_MANIFEST_VERSIONS, version);
   addFoundElement(version, {
     href: link.href,
     otherType,

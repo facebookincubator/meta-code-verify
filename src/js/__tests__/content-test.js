@@ -89,6 +89,42 @@ describe('content', () => {
       );
       jest.useRealTimers();
     });
+    it('reports an element whose manifest type never loads', async () => {
+      jest.useFakeTimers();
+      window.chrome.runtime.sendMessage = jest.fn((message, respond) => {
+        if (message.type === MESSAGE_TYPE.LOAD_COMPANY_MANIFEST) {
+          respond({valid: true});
+        }
+      });
+      const manifestNode = document.createElement('script');
+      manifestNode.id = 'binary-transparency-manifest';
+      manifestNode.type = 'application/json';
+      manifestNode.setAttribute('data-manifest-type', 'main');
+      manifestNode.setAttribute('data-manifest-rev', '123');
+      manifestNode.textContent = JSON.stringify({
+        manifest: [],
+        manifest_hashes: {combined_hash: 'root'},
+      });
+      const inlineScript = tag => {
+        const script = document.createElement('script');
+        script.setAttribute('data-btmanifest', tag);
+        script.textContent = 'code();';
+        return script;
+      };
+
+      storeFoundElement(manifestNode);
+      storeFoundElement(inlineScript('123_main'));
+      storeFoundElement(inlineScript('123_longtail'));
+      await jest.advanceTimersByTimeAsync(60000);
+
+      const reports = window.chrome.runtime.sendMessage.mock.calls
+        .map(([message]) => message)
+        .filter(message => message.details?.includes('has not been loaded'));
+      expect(reports.map(message => message.details)).toEqual([
+        'Detected script from manifest 123_longtail that has not been loaded',
+      ]);
+      jest.useRealTimers();
+    });
     it.skip('storeFoundElement keeps existing icon if not valid', () => {
       // TODO: come back to this after testing processFoundJS
     });
