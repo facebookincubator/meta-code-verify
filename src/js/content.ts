@@ -42,6 +42,7 @@ import {
   BOTH,
   ensureManifestWasOrWillBeLoaded,
   getManifestKey,
+  getManifestTypes,
   getManifestVersionAndTypeFromNode,
   tryToGetManifestVersionAndTypeFromNode,
 } from './content/manifestUtils';
@@ -103,6 +104,86 @@ type RawManifest = {
   version: string;
 };
 
+// Records a manifest the page uses, and files the elements found so far
+// without a version under it.
+function recordManifestVersion(version: string, otherType: string): void {
+  // If this is the first manifest we've found, start processing scripts for
+  // that type. If we have encountered a second manifest, we can assume both
+  // main and longtail manifests are present.
+  if (currentFilterType === UNINITIALIZED) {
+    currentFilterType = otherType;
+  } else {
+    currentFilterType = BOTH;
+  }
+
+  // now that we know the actual version of the scripts, transfer the ones we know about.
+  // also set the correct manifest type, "otherType" for already collected scripts
+  const foundElementsWithoutVersion = FOUND_ELEMENTS.get(UNINITIALIZED);
+  if (foundElementsWithoutVersion) {
+    const elementsWithUpdatedType = foundElementsWithoutVersion.map(
+      element => ({
+        ...element,
+        otherType: currentFilterType,
+      }),
+    );
+
+    FOUND_ELEMENTS.set(version, [
+      ...elementsWithUpdatedType,
+      ...(FOUND_ELEMENTS.get(version) ?? []),
+    ]);
+    FOUND_ELEMENTS.delete(UNINITIALIZED);
+  } else if (!FOUND_ELEMENTS.has(version)) {
+    // New version is being loaded in
+    FOUND_ELEMENTS.set(version, []);
+  }
+}
+
+// Records a manifest the background has validated, and starts checking the
+// elements of its version.
+function markManifestLoaded(version: string, otherType: string): void {
+  if (manifestTimeoutID != null) {
+    clearTimeout(manifestTimeoutID);
+    manifestTimeoutID = null;
+  }
+  FOUND_MANIFEST_VERSIONS.add(version);
+  LOADED_MANIFESTS.add(getManifestKey(version, otherType));
+  processFoundElements();
+}
+
+const REQUESTED_MANIFESTS = new Set<string>();
+
+// Frames that don't load their own manifest wait for the background to
+// validate each manifest their elements need. A frame that loads it (usually
+// the top window) sends it for validation.
+async function waitForManifest(
+  version: string,
+  otherType: string,
+): Promise<void> {
+  const key = getManifestKey(version, otherType);
+  if (REQUESTED_MANIFESTS.has(key)) {
+    return;
+  }
+  REQUESTED_MANIFESTS.add(key);
+  const loaded = await sendMessageToBackground({
+    type: BACKGROUND_MESSAGE_TYPE.WAIT_FOR_MANIFEST,
+    origin: getCurrentOrigin(),
+    version,
+    otherType,
+  }).then(
+    response => response.loaded,
+    () => false,
+  );
+  if (loaded) {
+    recordManifestVersion(version, otherType);
+    markManifestLoaded(version, otherType);
+  } else {
+    updateCurrentState(
+      STATES.INVALID,
+      `Manifest ${version}_${otherType} was not loaded`,
+    );
+  }
+}
+
 async function handleManifestNode(
   manifestNode: HTMLScriptElement,
 ): Promise<void> {
@@ -152,56 +233,23 @@ async function handleManifestNode(
     version = maybeManifestRev;
   }
 
-  // If this is the first manifest we've found, start processing scripts for
-  // that type. If we have encountered a second manifest, we can assume both
-  // main and longtail manifests are present.
-  if (currentFilterType === UNINITIALIZED) {
-    currentFilterType = otherType;
-  } else {
-    currentFilterType = BOTH;
-  }
-
   const messagePayload: BackgroundMessage = {
     type: BACKGROUND_MESSAGE_TYPE.LOAD_COMPANY_MANIFEST,
     leaves,
     origin: getCurrentOrigin(),
+    otherType,
     otherHashes: otherHashes,
     rootHash: roothash,
     workaround: manifestNode.innerHTML,
     version,
   };
 
-  // now that we know the actual version of the scripts, transfer the ones we know about.
-  // also set the correct manifest type, "otherType" for already collected scripts
-  const foundElementsWithoutVersion = FOUND_ELEMENTS.get(UNINITIALIZED);
-  if (foundElementsWithoutVersion) {
-    const elementsWithUpdatedType = foundElementsWithoutVersion.map(
-      element => ({
-        ...element,
-        otherType: currentFilterType,
-      }),
-    );
-
-    FOUND_ELEMENTS.set(version, [
-      ...elementsWithUpdatedType,
-      ...(FOUND_ELEMENTS.get(version) ?? []),
-    ]);
-    FOUND_ELEMENTS.delete(UNINITIALIZED);
-  } else if (!FOUND_ELEMENTS.has(version)) {
-    // New version is being loaded in
-    FOUND_ELEMENTS.set(version, []);
-  }
+  recordManifestVersion(version, otherType);
 
   const response = await sendMessageToBackground(messagePayload);
   // then start processing its JS/CSS
   if (response.valid) {
-    if (manifestTimeoutID != null) {
-      clearTimeout(manifestTimeoutID);
-      manifestTimeoutID = null;
-    }
-    FOUND_MANIFEST_VERSIONS.add(version);
-    LOADED_MANIFESTS.add(getManifestKey(version, otherType));
-    processFoundElements();
+    markManifestLoaded(version, otherType);
   } else {
     if (response.reason === 'UNKNOWN_ENDPOINT_ISSUE') {
       updateCurrentState(STATES.TIMEOUT);
@@ -218,10 +266,10 @@ function hasOwnManifest(): boolean {
 export async function processFoundElementsForVersion(
   version: string,
 ): Promise<boolean> {
-  // See if we have the manifest yet; Top-level window and X-Origin frames have
-  // their own manifest. Same-orgin frames rely on their parent window's
-  // manifest, so a missing manifest there is normal/expected.
-  if (!FOUND_MANIFEST_VERSIONS.has(version) && hasOwnManifest()) {
+  // See if we have the manifest yet. Top-level window and X-Origin frames load
+  // their own manifest; other frames wait for the background to validate it
+  // (see waitForManifest).
+  if (!FOUND_MANIFEST_VERSIONS.has(version)) {
     return false;
   }
 
@@ -283,6 +331,11 @@ export const processFoundElements = asyncThrottle(async (): Promise<void> => {
 function addFoundElement(version: string, element: TagDetails): void {
   ensureManifestWasOrWillBeLoaded(LOADED_MANIFESTS, version, element.otherType);
   pushToOrCreateArrayInMap(FOUND_ELEMENTS, version, element);
+  if (!hasOwnManifest()) {
+    getManifestTypes(element.otherType).forEach(otherType =>
+      waitForManifest(version, otherType),
+    );
+  }
   processFoundElements();
 }
 
@@ -554,6 +607,16 @@ chrome.runtime.onMessage.addListener((message: ContentMessage) => {
             type: 'script',
           });
           processFoundElements();
+        }
+        if (!hasOwnManifest() && FOUND_MANIFEST_VERSIONS.size === 0) {
+          // This frame checks the script once a manifest its elements need
+          // has loaded. Report it if none does.
+          const url = message.response.url;
+          window.setTimeout(() => {
+            if (FOUND_MANIFEST_VERSIONS.size === 0) {
+              updateCurrentState(STATES.INVALID, `Unchecked script ${url}`);
+            }
+          }, MANIFEST_TIMEOUT);
         }
         updateCurrentState(STATES.PROCESSING);
       }

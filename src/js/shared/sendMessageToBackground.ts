@@ -22,12 +22,14 @@ export enum MESSAGE_TYPE {
   UPDATE_STATE = 'UPDATE_STATE',
   CONTENT_SCRIPT_START = 'CONTENT_SCRIPT_START',
   UPDATED_CACHED_SCRIPT_URLS = 'UPDATED_CACHED_SCRIPT_URLS',
+  WAIT_FOR_MANIFEST = 'WAIT_FOR_MANIFEST',
 }
 
 export type MessageProtocol = {
   [MESSAGE_TYPE.LOAD_COMPANY_MANIFEST]: {
     request: {
       origin: Origin;
+      otherType: string;
       rootHash: string;
       otherHashes: RawManifestOtherHashes;
       leaves: Array<string>;
@@ -75,6 +77,16 @@ export type MessageProtocol = {
     };
     response: {success: true};
   };
+  // Answered once the background has validated that manifest (the "main" or
+  // "longtail" one of a version), or with loaded: false if it isn't in time.
+  [MESSAGE_TYPE.WAIT_FOR_MANIFEST]: {
+    request: {
+      origin: Origin;
+      version: string;
+      otherType: string;
+    };
+    response: {loaded: boolean};
+  };
 };
 
 export type Message = BaseMessagePayload<MessageProtocol>;
@@ -93,6 +105,7 @@ const EXPECTS_RESPONSE = {
   [MESSAGE_TYPE.UPDATE_STATE]: true,
   [MESSAGE_TYPE.CONTENT_SCRIPT_START]: true,
   [MESSAGE_TYPE.UPDATED_CACHED_SCRIPT_URLS]: true,
+  [MESSAGE_TYPE.WAIT_FOR_MANIFEST]: true,
 } as const satisfies MessageResponseExpectations<MessageProtocol>;
 
 export default function sendMessageToBackground<Payload extends Message>(
