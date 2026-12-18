@@ -8,24 +8,4 @@
 import {ORIGIN_TYPE} from './config';
 import {startFor} from './content.js';
 
-// Pathnames that do not currently have messaging enabled and are not BT
-// compliant/
-// NOTE: All pathnames checked against this list will be surrounded by '/'
-const EXCLUDED_PATHNAMES: Array<RegExp> = [
-  /**
-   * Like plugin
-   */
-  // e.g. /v2.5/plugins/like.php
-  /\/v[\d.]+\/plugins\/like.php\/.*$/,
-
-  /**
-   * Page embed plugin
-   */
-  // e.g. /v2.5/plugins/page.php
-  /\/v[\d.]+\/plugins\/page.php\/.*$/,
-];
-
-startFor(ORIGIN_TYPE.FACEBOOK, {
-  checkLoggedInFromCookie: true,
-  excludedPathnames: EXCLUDED_PATHNAMES,
-});
+startFor(ORIGIN_TYPE.FACEBOOK);

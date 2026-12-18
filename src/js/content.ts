@@ -7,7 +7,7 @@
 
 import './globals';
 
-import {STATES, Origin, ORIGIN_TYPE, MANIFEST_TIMEOUT} from './config';
+import {STATES, Origin, MANIFEST_TIMEOUT} from './config';
 
 import {checkDocumentCSPHeaders} from './content/checkDocumentCSPHeaders';
 import {scanForCSPEvalReportViolations} from './content/checkCSPForEvals';
@@ -18,7 +18,6 @@ import {
   invalidateAndThrow,
 } from './content/updateCurrentState';
 import {parseFailedJSON} from './content/parseFailedJSON';
-import isPathnameExcluded from './content/isPathNameExcluded';
 import doesWorkerUrlConformToCSP from './content/doesWorkerUrlConformToCSP';
 import {checkWorkerEndpointCSP} from './content/checkWorkerEndpointCSP';
 import sendMessageToBackground, {
@@ -48,13 +47,6 @@ import {
   tryToGetManifestVersionAndTypeFromNode,
 } from './content/manifestUtils';
 import {scanForCSSNeedingManualInspection} from './content/manualCSSInspector';
-
-type ContentScriptConfig = {
-  checkLoggedInFromCookie: boolean;
-  excludedPathnames: Array<RegExp>;
-};
-
-let originConfig: ContentScriptConfig | null = null;
 
 export const UNINITIALIZED = 'UNINITIALIZED';
 let currentFilterType = UNINITIALIZED;
@@ -498,15 +490,10 @@ export function scanForScriptsAndStyles(): void {
   }
 }
 
-let isUserLoggedIn = false;
 let startedAsLocalDocument = false;
 let allowedWorkerCSPs: Array<Set<string>> = [];
 
-export async function startFor(
-  origin: Origin,
-  config: ContentScriptConfig,
-): Promise<void> {
-  originConfig = config;
+export async function startFor(origin: Origin): Promise<void> {
   setCurrentOrigin(origin);
   // Documents a page creates (about:blank, about:srcdoc, blob: and data:) have
   // no response headers. They inherit the CSP of the page that created them,
@@ -556,37 +543,16 @@ export async function startFor(
     scanForCSPEvalReportViolations();
   }
 
-  if (isPathnameExcluded(originConfig.excludedPathnames)) {
-    updateCurrentState(STATES.IGNORE);
-    return;
+  updateCurrentState(STATES.PROCESSING);
+  scanForScriptsAndStyles();
+  scanForCSSNeedingManualInspection();
+  if (hasOwnManifest() && manifestTimeoutID == null) {
+    manifestTimeoutID = window.setTimeout(() => {
+      // Manifest failed to load, flag a warning to the user.
+      updateCurrentState(STATES.TIMEOUT);
+    }, MANIFEST_TIMEOUT);
   }
-  if (originConfig.checkLoggedInFromCookie) {
-    // ds_user_id / c_user contains the user id of the user logged in
-    const cookieName =
-      origin === ORIGIN_TYPE.INSTAGRAM ? 'ds_user_id' : 'c_user';
-    const cookies = document.cookie.split(';');
-    cookies.forEach(cookie => {
-      const pair = cookie.split('=');
-      if (pair[0].indexOf(cookieName) >= 0) {
-        isUserLoggedIn = true;
-      }
-    });
-  } else {
-    // only doing this check for FB, MSGR, and IG
-    isUserLoggedIn = true;
-  }
-  if (isUserLoggedIn) {
-    updateCurrentState(STATES.PROCESSING);
-    scanForScriptsAndStyles();
-    scanForCSSNeedingManualInspection();
-    if (hasOwnManifest() && manifestTimeoutID == null) {
-      manifestTimeoutID = window.setTimeout(() => {
-        // Manifest failed to load, flag a warning to the user.
-        updateCurrentState(STATES.TIMEOUT);
-      }, MANIFEST_TIMEOUT);
-    }
-    processFoundElements();
-  }
+  processFoundElements();
 }
 
 chrome.runtime.onMessage.addListener((message: ContentMessage) => {
@@ -603,7 +569,7 @@ chrome.runtime.onMessage.addListener((message: ContentMessage) => {
       return;
     }
     case CONTENT_MESSAGE_TYPE.CHECK_IF_SCRIPT_WAS_PROCESSED: {
-      if (isUserLoggedIn && !ALL_FOUND_TAGS_URLS.has(message.response.url)) {
+      if (!ALL_FOUND_TAGS_URLS.has(message.response.url)) {
         const resourceURL = new URL(message.response.url);
         if (startedAsLocalDocument && resourceURL.origin === window.origin) {
           // This may be a worker, and checking a worker's CSP needs the

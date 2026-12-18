@@ -69,6 +69,26 @@ describe('startFor', () => {
         document.removeEventListener('securitypolicyviolation', listener),
       );
     document.body.innerHTML = '';
+    window.history.replaceState({}, '', '/');
+  });
+
+  it('checks a page without the login cookie on a plugin path', async () => {
+    window.history.replaceState({}, '', '/v2.5/plugins/like.php/');
+    document.body.innerHTML =
+      '<script data-btmanifest="123_main">unverified()</script>';
+    window.chrome.runtime.sendMessage = jest.fn((message, respond) => {
+      if (message.type === MESSAGE_TYPE.CONTENT_SCRIPT_START) {
+        respond({success: true, cspHeaders: []});
+      }
+    });
+    iFrameUtils.isTopWindow.mockReturnValue(true);
+    iFrameUtils.isSameDomainAsTopWindow.mockReturnValue(true);
+    const {startFor, FOUND_ELEMENTS} = await import('../content');
+
+    await startFor('FACEBOOK');
+
+    expect(reportedStates()).toContain(STATES.PROCESSING);
+    expect(FOUND_ELEMENTS.get('123')).toHaveLength(1);
   });
 
   it("doesn't require CSP headers in a frame with a local document", async () => {
@@ -83,10 +103,7 @@ describe('startFor', () => {
     iFrameUtils.isSameDomainAsTopWindow.mockReturnValue(true);
     const {startFor} = await import('../content');
 
-    await startFor('FACEBOOK', {
-      checkLoggedInFromCookie: false,
-      excludedPathnames: [],
-    });
+    await startFor('FACEBOOK');
     // Before the background answers, a page script writes to the frame with
     // document.open(), which gives it the creator's https: URL.
     iFrameUtils.isLocalDocument.mockReturnValue(false);
@@ -106,10 +123,7 @@ describe('startFor', () => {
     iFrameUtils.isSameDomainAsTopWindow.mockReturnValue(true);
     const {startFor} = await import('../content');
 
-    await startFor('FACEBOOK', {
-      checkLoggedInFromCookie: false,
-      excludedPathnames: [],
-    });
+    await startFor('FACEBOOK');
 
     // Nothing else is checked in it.
     expect(reportedStates()).toEqual([STATES.INVALID]);
@@ -128,10 +142,7 @@ describe('startFor', () => {
     iFrameUtils.isTopWindow.mockReturnValue(false);
     iFrameUtils.isSameDomainAsTopWindow.mockReturnValue(true);
     const {startFor} = await import('../content');
-    await startFor('FACEBOOK', {
-      checkLoggedInFromCookie: false,
-      excludedPathnames: [],
-    });
+    await startFor('FACEBOOK');
 
     // The CSP the frame inherits only reports evals.
     const report = new Event('securitypolicyviolation');
@@ -159,10 +170,7 @@ describe('startFor', () => {
     iFrameUtils.isSameDomainAsTopWindow.mockReturnValue(false);
     const {startFor} = await import('../content');
 
-    await startFor('FACEBOOK', {
-      checkLoggedInFromCookie: false,
-      excludedPathnames: [],
-    });
+    await startFor('FACEBOOK');
     await jest.advanceTimersByTimeAsync(60000);
 
     expect(reportedStates()).not.toContain(STATES.TIMEOUT);
@@ -201,10 +209,7 @@ describe('startFor', () => {
       iFrameUtils.isTopWindow.mockReturnValue(false);
       iFrameUtils.isSameDomainAsTopWindow.mockReturnValue(true);
       const {startFor} = await import('../content');
-      await startFor('FACEBOOK', {
-        checkLoggedInFromCookie: false,
-        excludedPathnames: [],
-      });
+      await startFor('FACEBOOK');
       await jest.advanceTimersByTimeAsync(0);
       return {
         onMessage:
