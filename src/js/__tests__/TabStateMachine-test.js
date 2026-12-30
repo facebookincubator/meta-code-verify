@@ -38,4 +38,15 @@ describe('TabStateMachine', () => {
 
     expect(tab.getState()).toBe(STATES.INVALID);
   });
+
+  it('is no longer valid when a later manifest cannot be looked up', () => {
+    const tab = new TabStateMachine(1, 'FACEBOOK');
+    tab.addFrameStateMachine(0);
+    tab.updateStateForFrame(0, STATES.PROCESSING);
+    tab.updateStateForFrame(0, STATES.VALID);
+
+    tab.updateStateForFrame(0, STATES.TIMEOUT);
+
+    expect(tab.getState()).toBe(STATES.TIMEOUT);
+  });
 });

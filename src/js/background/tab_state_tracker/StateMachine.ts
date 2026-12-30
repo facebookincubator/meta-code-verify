@@ -52,6 +52,7 @@ const STATE_TRANSITIONS: {
     [STATES.VALID]: true,
     [STATES.PROCESSING]: true,
     [STATES.INVALID]: true,
+    [STATES.TIMEOUT]: true,
     [STATES.IGNORE]: STATES.INVALID,
   },
   [STATES.TIMEOUT]: {
