@@ -34,7 +34,6 @@ export type MessageProtocol = {
       otherHashes: RawManifestOtherHashes;
       leaves: Array<string>;
       version: string;
-      workaround: string;
     };
     response: {valid: boolean; reason?: string};
   };

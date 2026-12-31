@@ -48,7 +48,7 @@ const CACHED_SCRIPTS_URLS = new Map<number, Set<string>>();
 
 type Manifest = {
   root: string;
-  leaves: Array<string>;
+  leaves: Set<string>;
 };
 
 function getManifestMapForOrigin(origin: Origin): Map<string, Manifest> {
@@ -112,17 +112,13 @@ function handleMessages(
         if (validationResult.valid) {
           const manifestMap = getManifestMapForOrigin(message.origin);
           const manifest = manifestMap.get(message.version) ?? {
-            leaves: [],
+            leaves: new Set(),
             root: message.rootHash,
           };
           if (!manifestMap.has(message.version)) {
             manifestMap.set(message.version, manifest);
           }
-          message.leaves.forEach(leaf => {
-            if (!manifest.leaves.includes(leaf)) {
-              manifest.leaves.push(leaf);
-            }
-          });
+          message.leaves.forEach(leaf => manifest.leaves.add(leaf));
           recordValidatedManifest({
             origin: message.origin,
             version: message.version,
@@ -173,7 +169,7 @@ function handleMessages(
           .map(b => b.toString(16).padStart(2, '0'))
           .join('');
 
-        if (manifestObj.leaves.includes(hash)) {
+        if (manifestObj.leaves.has(hash)) {
           message.sendResponse({valid: true, hash: hash});
         } else {
           trackViolationForTab(
