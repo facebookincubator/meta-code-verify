@@ -233,7 +233,6 @@ async function handleManifestNode(
     otherType,
     otherHashes: otherHashes,
     rootHash: roothash,
-    workaround: manifestNode.innerHTML,
     version,
   };
 
