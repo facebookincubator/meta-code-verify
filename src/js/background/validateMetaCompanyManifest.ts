@@ -18,15 +18,13 @@ export async function validateMetaCompanyManifest(
   host: string,
   version: string,
 ): Promise<{valid: boolean; reason?: string}> {
-  const cfResponse = await getCFRootHash(host, version);
-  if (!(cfResponse instanceof Response)) {
+  const cfRootHash = await getCFRootHash(host, version);
+  if (cfRootHash === null) {
     return {
       valid: false,
       reason: 'UNKNOWN_ENDPOINT_ISSUE',
     };
   }
-  const cfPayload = await cfResponse.json();
-  const cfRootHash = cfPayload.root_hash;
   if (rootHash !== cfRootHash) {
     return {
       valid: false,
